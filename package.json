@@ -1,0 +1,35 @@
+{
+  "name": "zero-ddl",
+  "version": "0.1.0",
+  "description": "Zero-downtime database migration auditor and Agent Skill for Cursor, Antigravity, Claude Desktop, and Cloud agents.",
+  "type": "module",
+  "bin": {
+    "zero-ddl": "./bin/zero-ddl.js"
+  },
+  "files": [
+    "SKILL.md",
+    "bin/",
+    "src/",
+    "references/"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "lint": "node --check bin/zero-ddl.js"
+  },
+  "keywords": [
+    "agent-skill",
+    "mcp",
+    "postgresql",
+    "mysql",
+    "database-migrations",
+    "zero-downtime",
+    "ddl",
+    "cursor",
+    "claude"
+  ],
+  "author": "Jay Patel",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

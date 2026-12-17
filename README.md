@@ -22,7 +22,7 @@ A schema migration that executes in milliseconds on an empty local database can 
 `zero-ddl` performs deterministic SQL DDL static analysis with **zero external runtime dependencies**, making it safe to run in local terminals, CI pipelines, **Cursor**, **Antigravity IDE**, **Claude Code**, **Claude Desktop**, and **Claude Cloud** sandboxes.
 
 ## System Architecture
-<img width="2720" height="1366" alt="Gemini_Generated_Image_80abad9ff1aa546c" src="https://github.com/user-attachments/assets/8e47547e-7f97-4fdb-a4c3-ff49f5aa9eb5" />cat << 'EOF' > README.md
+<img width="2720" height="1366" alt="Gemini_Generated_Image_80abad9ff1aa546c" src="https://github.com/user-attachments/assets/8e47547e-7f97-4fdb-a4c3-ff49f5aa9eb5" />
 
 * **SQL Lexer (`src/parser/tokenizer.js`):** Strips `--` and `/* */` comments, preserves single/double-quoted literals and PostgreSQL `$$...$$` dollar-quoted blocks, and splits statements with exact line numbers.
 * **DDL AST Parser (`src/parser/ddl-ast.js`):** Tracks transaction boundaries (`BEGIN` / `COMMIT` / `ROLLBACK`), `SET [LOCAL] lock_timeout` state, and classifies `CREATE`, `ALTER`, `DROP`, and `TRUNCATE` operations.

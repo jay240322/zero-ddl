@@ -34,9 +34,9 @@ export function parseMigration(sql) {
             const joinedUpper = upper.join(' ');
             if(joinedUpper.includes('LOCK_TIMEOUT')){
                 hasLockTimeout = true;
-                const eqIdx = upper.indexof('=');
-                const toIdx = upper.indexof('TO');
-                const valIdx = eqIdx !== -1 ? edIdx + 1 : tIdx !== -1 ? toIdx + 1 : -1;
+                const eqIdx = upper.indexOf('=');
+                const toIdx = upper.indexOf('TO');
+                const valIdx = eqIdx !== -1 ? eqIdx + 1 : toIdx !== -1 ? toIdx + 1 : -1;
                 lockTimeoutValue = valIdx !== -1 && tokens[valIdx] ? tokens[valIdx] : 'SET';
                 ast.push({
                     type: 'SET_LOCK_TIMEOUT',
@@ -51,7 +51,7 @@ export function parseMigration(sql) {
 
         //Create index [concurrently]
         if (first === 'CREATE' && (upper[1] === 'INDEX' || (upper[1] === 'UNIQUE' && upper[2] === 'INDEX'))) {
-            const concurrrently = upper.includes('CONCURRENTLY');
+            const concurrently = upper.includes('CONCURRENTLY');
             const onIdx = upper.indexOf('ON');
             let table = null;
             if (onIdx !== -1) {
@@ -61,7 +61,7 @@ export function parseMigration(sql) {
             ast.push({
                 type: 'CREATE_INDEX',
                 unique: upper[1] === 'UNIQUE',
-                concurrrently,
+                concurrently,
                 table,
                 inTransaction,
                 hasLockTimeout,
@@ -108,21 +108,21 @@ export function parseMigration(sql) {
             continue;
         }
 
-        //Drop table/Drop index/Truncatte
-        if (first === 'DROP' && (upper[1] === 'TABLE' || upper[1] === 'INDEX')) {
-            const concurrenctly = upper.includes('CONCURRENTLY');
-            const TARGET = cleanIdentifier(tokens[tokens.length - 1]);
-            ast.push({
-                type: 'DROP_${upper[1]}',
+        // DROP TABLE / DROP INDEX / TRUNCATE
+            if (first === 'DROP' && (upper[1] === 'TABLE' || upper[1] === 'INDEX')) {
+              const concurrently = upper.includes('CONCURRENTLY');
+              const target = cleanIdentifier(tokens[tokens.length - 1]);
+              ast.push({
+                type: `DROP_${upper[1]}`,
                 target,
-                concurrenctly,
+                concurrently,
                 inTransaction,
                 hasLockTimeout,
                 line,
                 raw: stmtSql
-            });
-            continue;
-        }
+              });
+              continue;
+            }
         if (first === ' TRUNCATE') {
             const tableIdx = upper[1] === 'TABLE' ? 2 : 1;
             ast.push({

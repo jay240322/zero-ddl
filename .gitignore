@@ -3,3 +3,11 @@ dist/
 *.zip
 .env
 .DS_Store
+
+.agents/
+.claude/
+.cursor/
+
+.agents/
+.claude/
+.cursor/

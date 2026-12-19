@@ -13,8 +13,8 @@ export function auditSql(sql, filename = 'migration.sql') {
   const issues = [];
 
   for (const stmt of statements) {
-    // Rule 1: CREATE INDEX without CONCURRENTLY
-    if (stmt.type === 'CREATE_INDEX' && !stmt.concurrently) {
+    // Rule 1: CREATE INDEX without CONCURRENTLY (skip for newly created tables)
+    if (stmt.type === 'CREATE_INDEX' && !stmt.concurrently && !stmt.isNewTable) {
       issues.push({
         rule: 'INDEX_WITHOUT_CONCURRENTLY',
         severity: 'HIGH',
@@ -26,7 +26,7 @@ export function auditSql(sql, filename = 'migration.sql') {
       });
     }
 
-    // Rule 2: CREATE INDEX CONCURRENTLY inside a transaction block
+    // Rule 2: CREATE INDEX CONCURRENTLY inside a transaction block (always illegal in PostgreSQL)
     if (stmt.type === 'CREATE_INDEX' && stmt.concurrently && stmt.inTransaction) {
       issues.push({
         rule: 'CONCURRENT_INDEX_IN_TRANSACTION',
@@ -48,12 +48,12 @@ export function auditSql(sql, filename = 'migration.sql') {
         line: stmt.line,
         table: stmt.target,
         message: `DROP INDEX "${stmt.target}" acquires an ACCESS EXCLUSIVE lock, blocking both reads and writes.`,
-        fix: `Use DROP INDEX CONCURRENTLY IF EXISTS "${stmt.target}" outside a transaction block.`
+        fix: 'Use DROP INDEX CONCURRENTLY IF EXISTS <index_name> outside a transaction block.'
       });
     }
 
-    // Rule 4: ALTER TABLE hazards
-    if (stmt.type === 'ALTER_TABLE') {
+    // Rule 4: ALTER TABLE hazards (skip for newly created tables)
+    if (stmt.type === 'ALTER_TABLE' && !stmt.isNewTable) {
       // 4a. Missing lock_timeout before ALTER TABLE
       if (!stmt.hasLockTimeout) {
         issues.push({
@@ -101,25 +101,54 @@ export function auditSql(sql, filename = 'migration.sql') {
           lockMode: 'ACCESS EXCLUSIVE',
           line: stmt.line,
           table: stmt.table,
-          message: `Adding "${stmt.table}.${stmt.column}" with a volatile DEFAULT (e.g., now(), gen_random_uuid()) forces a full table rewrite.`,
+          message: `Adding "${stmt.table}.${stmt.column}" with a volatile DEFAULT (e.g., gen_random_uuid(), random(), clock_timestamp()) forces a full table rewrite.`,
           fix: 'Add the column as nullable without a default, set the default for new rows, backfill existing rows in batches, then add NOT NULL safely.'
         });
       }
 
       // 4e. Foreign key without NOT VALID
       if (stmt.action === 'ADD_FOREIGN_KEY' && !stmt.notValid) {
+        const cname = stmt.constraintName ? `"${stmt.constraintName}" ` : '';
         issues.push({
           rule: 'FOREIGN_KEY_WITHOUT_NOT_VALID',
           severity: 'HIGH',
           lockMode: 'SHARE ROW EXCLUSIVE',
           line: stmt.line,
           table: stmt.table,
-          message: `Adding foreign key "${stmt.constraintName}" on "${stmt.table}" locks both parent and child tables while validating existing rows.`,
-          fix: `Append NOT VALID to the ADD CONSTRAINT ... FOREIGN KEY statement, then run ALTER TABLE ${stmt.table} VALIDATE CONSTRAINT ${stmt.constraintName};.`
+          message: `Adding foreign key ${cname}on "${stmt.table}" locks both parent and child tables while validating existing rows.`,
+          fix: 'Append NOT VALID to the ADD CONSTRAINT ... FOREIGN KEY statement, then run ALTER TABLE <table> VALIDATE CONSTRAINT <constraint_name>;.'
         });
       }
 
-      // 4f. Destructive DROP COLUMN / RENAME COLUMN / RENAME TABLE
+      // 4f. ADD UNIQUE without USING INDEX
+      if (stmt.action === 'ADD_UNIQUE_CONSTRAINT' && !stmt.usingIndex) {
+        const cname = stmt.constraintName ? `"${stmt.constraintName}" ` : '';
+        issues.push({
+          rule: 'ADD_UNIQUE_WITHOUT_USING_INDEX',
+          severity: 'HIGH',
+          lockMode: 'ACCESS EXCLUSIVE',
+          line: stmt.line,
+          table: stmt.table,
+          message: `Adding UNIQUE constraint ${cname}on "${stmt.table}" builds an index inline while holding an ACCESS EXCLUSIVE lock, blocking all reads and writes.`,
+          fix: 'Build the index first with CREATE UNIQUE INDEX CONCURRENTLY <index_name> ON <table>(...); outside a transaction, then run ALTER TABLE <table> ADD CONSTRAINT ... UNIQUE USING INDEX <index_name>;.'
+        });
+      }
+
+      // 4g. ADD PRIMARY KEY without USING INDEX
+      if (stmt.action === 'ADD_PRIMARY_KEY' && !stmt.usingIndex) {
+        const cname = stmt.constraintName ? `"${stmt.constraintName}" ` : '';
+        issues.push({
+          rule: 'ADD_PRIMARY_KEY_WITHOUT_USING_INDEX',
+          severity: 'HIGH',
+          lockMode: 'ACCESS EXCLUSIVE',
+          line: stmt.line,
+          table: stmt.table,
+          message: `Adding PRIMARY KEY ${cname}on "${stmt.table}" builds an index inline and checks NOT NULL while holding an ACCESS EXCLUSIVE lock.`,
+          fix: 'Create a unique index concurrently (CREATE UNIQUE INDEX CONCURRENTLY ...), ensure NOT NULL safely, then run ALTER TABLE <table> ADD CONSTRAINT ... PRIMARY KEY USING INDEX ...;.'
+        });
+      }
+
+      // 4h. Destructive DROP COLUMN / RENAME COLUMN / RENAME TABLE
       if (stmt.action === 'DROP_COLUMN' || stmt.action === 'RENAME_COLUMN' || stmt.action === 'RENAME_TABLE') {
         issues.push({
           rule: 'BREAKING_SCHEMA_CHANGE',
@@ -133,8 +162,8 @@ export function auditSql(sql, filename = 'migration.sql') {
       }
     }
 
-    // Rule 5: DROP TABLE / TRUNCATE TABLE
-    if (stmt.type === 'DROP_TABLE' || stmt.type === 'TRUNCATE_TABLE') {
+    // Rule 5: DROP TABLE / TRUNCATE TABLE (skip for newly created tables)
+    if ((stmt.type === 'DROP_TABLE' || stmt.type === 'TRUNCATE_TABLE') && !stmt.isNewTable) {
       const targetName = stmt.table || stmt.target;
       issues.push({
         rule: `DESTRUCTIVE_${stmt.type}`,

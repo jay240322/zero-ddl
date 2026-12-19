@@ -97,3 +97,152 @@ test('flags destructive DROP COLUMN and DROP TABLE', () => {
   assert.ok(rules.includes('BREAKING_SCHEMA_CHANGE'));
   assert.ok(rules.includes('DESTRUCTIVE_DROP_TABLE'));
 });
+
+test('flags TRUNCATE and TRUNCATE TABLE as CRITICAL', () => {
+  const sql = `
+    TRUNCATE audit_logs;
+    TRUNCATE TABLE temp_events;
+  `;
+
+  const report = auditSql(sql, 'truncate.sql');
+  assert.equal(report.status, 'UNSAFE');
+  assert.equal(report.risk, 'CRITICAL');
+  assert.equal(
+    report.issues.filter((issue) => issue.rule === 'DESTRUCTIVE_TRUNCATE_TABLE').length,
+    2
+  );
+});
+
+test('flags FOREIGN KEY without NOT VALID and does not flag DROP CONSTRAINT as DROP COLUMN', () => {
+  const sql = `
+    SET lock_timeout = '2s';
+    ALTER TABLE orders ADD CONSTRAINT fk_user FOREIGN KEY (user_id) REFERENCES users(id);
+    ALTER TABLE orders DROP CONSTRAINT IF EXISTS fk_old;
+  `;
+
+  const report = auditSql(sql, 'constraints.sql');
+  const rules = report.issues.map((issue) => issue.rule);
+
+  assert.equal(report.status, 'UNSAFE');
+  assert.ok(rules.includes('FOREIGN_KEY_WITHOUT_NOT_VALID'));
+  assert.ok(!rules.includes('BREAKING_SCHEMA_CHANGE'));
+});
+
+test('flags ADD UNIQUE and ADD PRIMARY KEY without USING INDEX, passes with USING INDEX', () => {
+  const unsafeSql = `
+    SET lock_timeout = '2s';
+    ALTER TABLE users ADD CONSTRAINT uq_users_email UNIQUE (email);
+    ALTER TABLE users ADD UNIQUE (username);
+    ALTER TABLE users ADD CONSTRAINT pk_users PRIMARY KEY (id);
+    ALTER TABLE users ADD PRIMARY KEY (id);
+  `;
+
+  const unsafeReport = auditSql(unsafeSql, 'unique_pk_unsafe.sql');
+  const uniqueIssues = unsafeReport.issues.filter((i) => i.rule === 'ADD_UNIQUE_WITHOUT_USING_INDEX');
+  const pkIssues = unsafeReport.issues.filter((i) => i.rule === 'ADD_PRIMARY_KEY_WITHOUT_USING_INDEX');
+  assert.equal(uniqueIssues.length, 2);
+  assert.equal(pkIssues.length, 2);
+
+  const safeSql = `
+    SET lock_timeout = '2s';
+    CREATE UNIQUE INDEX CONCURRENTLY idx_users_email ON users(email);
+    ALTER TABLE users ADD CONSTRAINT uq_users_email UNIQUE USING INDEX idx_users_email;
+    ALTER TABLE users ADD CONSTRAINT pk_users PRIMARY KEY USING INDEX idx_users_pk;
+  `;
+
+  const safeReport = auditSql(safeSql, 'unique_pk_safe.sql');
+  assert.equal(safeReport.status, 'SAFE');
+  assert.equal(safeReport.issues.length, 0);
+});
+
+test('handles quoted schema-qualified identifiers properly', () => {
+  const sql = `
+    SET lock_timeout = '2s';
+    ALTER TABLE "public"."users" ADD COLUMN bio text;
+    ALTER TABLE "my_schema"."orders" ALTER COLUMN total TYPE bigint;
+    CREATE INDEX idx_items_name ON "public"."items"(name);
+  `;
+
+  const report = auditSql(sql, 'quoted.sql');
+  assert.equal(report.status, 'UNSAFE');
+  assert.ok(
+    report.issues.some(
+      (i) => i.rule === 'ALTER_COLUMN_TYPE_REWRITE' && i.table === 'my_schema.orders'
+    )
+  );
+  assert.ok(
+    report.issues.some(
+      (i) => i.rule === 'INDEX_WITHOUT_CONCURRENTLY' && i.table === 'public.items'
+    )
+  );
+  assert.ok(!report.issues.some((i) => i.rule === 'MISSING_LOCK_TIMEOUT'));
+});
+
+test('resets lock_timeout on COMMIT and ROLLBACK', () => {
+  const commitSql = `
+    BEGIN;
+    SET LOCAL lock_timeout = '2s';
+    ALTER TABLE users ADD COLUMN a text;
+    COMMIT;
+    ALTER TABLE users ADD COLUMN b text;
+  `;
+  const commitReport = auditSql(commitSql, 'commit_reset.sql');
+  assert.equal(commitReport.issues.length, 1);
+  assert.equal(commitReport.issues[0].rule, 'MISSING_LOCK_TIMEOUT');
+  assert.equal(commitReport.issues[0].line, 6);
+
+  const rollbackSql = `
+    BEGIN;
+    SET lock_timeout = '2s';
+    ALTER TABLE users ADD COLUMN a text;
+    ROLLBACK;
+    ALTER TABLE users ADD COLUMN b text;
+  `;
+  const rollbackReport = auditSql(rollbackSql, 'rollback_reset.sql');
+  assert.equal(rollbackReport.issues.length, 1);
+  assert.equal(rollbackReport.issues[0].rule, 'MISSING_LOCK_TIMEOUT');
+});
+
+test('does not warn on DEFAULT now() but flags truly volatile defaults', () => {
+  const safeSql = `
+    SET lock_timeout = '2s';
+    ALTER TABLE users ADD COLUMN created_at timestamptz DEFAULT now();
+  `;
+  const safeReport = auditSql(safeSql, 'now_default.sql');
+  assert.equal(safeReport.status, 'SAFE');
+  assert.equal(safeReport.issues.length, 0);
+
+  const unsafeSql = `
+    SET lock_timeout = '2s';
+    ALTER TABLE users ADD COLUMN token uuid DEFAULT gen_random_uuid();
+  `;
+  const unsafeReport = auditSql(unsafeSql, 'volatile_default.sql');
+  assert.equal(unsafeReport.status, 'UNSAFE');
+  assert.ok(unsafeReport.issues.some((i) => i.rule === 'ADD_COLUMN_VOLATILE_DEFAULT'));
+});
+
+test('skips lock/rewrite warnings for newly created tables but still flags CONCURRENTLY in tx', () => {
+  const safeNewTableSql = `
+    CREATE TABLE "public"."events" (
+      id bigint,
+      email text
+    );
+    CREATE INDEX idx_events_email ON "public"."events"(email);
+    ALTER TABLE "public"."events" ALTER COLUMN email SET NOT NULL;
+    ALTER TABLE "public"."events" ADD CONSTRAINT pk_events PRIMARY KEY (id);
+  `;
+  const safeReport = auditSql(safeNewTableSql, 'new_table.sql');
+  assert.equal(safeReport.status, 'SAFE');
+  assert.equal(safeReport.issues.length, 0);
+
+  const txConcurrentSql = `
+    BEGIN;
+    CREATE TABLE events (id bigint);
+    CREATE INDEX CONCURRENTLY idx_events_id ON events(id);
+    COMMIT;
+  `;
+  const txReport = auditSql(txConcurrentSql, 'new_table_tx.sql');
+  assert.equal(txReport.status, 'UNSAFE');
+  assert.equal(txReport.risk, 'CRITICAL');
+  assert.ok(txReport.issues.some((i) => i.rule === 'CONCURRENT_INDEX_IN_TRANSACTION'));
+});

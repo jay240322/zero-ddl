@@ -48,7 +48,7 @@ export function auditSql(sql, filename = 'migration.sql') {
         line: stmt.line,
         table: stmt.target,
         message: `DROP INDEX "${stmt.target}" acquires an ACCESS EXCLUSIVE lock, blocking both reads and writes.`,
-        fix: `Use DROP INDEX CONCURRENTLY IF EXISTS "${stmt.target}" outside a transaction block.`
+        fix: 'Use DROP INDEX CONCURRENTLY IF EXISTS <index_name> outside a transaction block.'
       });
     }
 
@@ -109,7 +109,6 @@ export function auditSql(sql, filename = 'migration.sql') {
       // 4e. Foreign key without NOT VALID
       if (stmt.action === 'ADD_FOREIGN_KEY' && !stmt.notValid) {
         const cname = stmt.constraintName ? `"${stmt.constraintName}" ` : '';
-        const validateTarget = stmt.constraintName || '<constraint_name>';
         issues.push({
           rule: 'FOREIGN_KEY_WITHOUT_NOT_VALID',
           severity: 'HIGH',
@@ -117,7 +116,7 @@ export function auditSql(sql, filename = 'migration.sql') {
           line: stmt.line,
           table: stmt.table,
           message: `Adding foreign key ${cname}on "${stmt.table}" locks both parent and child tables while validating existing rows.`,
-          fix: `Append NOT VALID to the ADD CONSTRAINT ... FOREIGN KEY statement, then run ALTER TABLE ${stmt.table} VALIDATE CONSTRAINT ${validateTarget};.`
+          fix: 'Append NOT VALID to the ADD CONSTRAINT ... FOREIGN KEY statement, then run ALTER TABLE <table> VALIDATE CONSTRAINT <constraint_name>;.'
         });
       }
 
@@ -131,7 +130,7 @@ export function auditSql(sql, filename = 'migration.sql') {
           line: stmt.line,
           table: stmt.table,
           message: `Adding UNIQUE constraint ${cname}on "${stmt.table}" builds an index inline while holding an ACCESS EXCLUSIVE lock, blocking all reads and writes.`,
-          fix: `Build the index first with CREATE UNIQUE INDEX CONCURRENTLY idx_name ON ${stmt.table}(...); outside a transaction, then run ALTER TABLE ${stmt.table} ADD CONSTRAINT ... UNIQUE USING INDEX idx_name;.`
+          fix: 'Build the index first with CREATE UNIQUE INDEX CONCURRENTLY <index_name> ON <table>(...); outside a transaction, then run ALTER TABLE <table> ADD CONSTRAINT ... UNIQUE USING INDEX <index_name>;.'
         });
       }
 
@@ -145,7 +144,7 @@ export function auditSql(sql, filename = 'migration.sql') {
           line: stmt.line,
           table: stmt.table,
           message: `Adding PRIMARY KEY ${cname}on "${stmt.table}" builds an index inline and checks NOT NULL while holding an ACCESS EXCLUSIVE lock.`,
-          fix: `Create a unique index concurrently (CREATE UNIQUE INDEX CONCURRENTLY ...), ensure NOT NULL safely, then run ALTER TABLE ${stmt.table} ADD CONSTRAINT ... PRIMARY KEY USING INDEX ...;.`
+          fix: 'Create a unique index concurrently (CREATE UNIQUE INDEX CONCURRENTLY ...), ensure NOT NULL safely, then run ALTER TABLE <table> ADD CONSTRAINT ... PRIMARY KEY USING INDEX ...;.'
         });
       }
 

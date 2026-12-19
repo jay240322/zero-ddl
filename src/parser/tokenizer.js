@@ -133,7 +133,11 @@ export function splitStatements(sql) {
 
 export function tokenizeStatement(stmtSql) {
   const tokens = [];
-  const regex = /'[^']*(?:''[^']*)*'|"[^"]*(?:""[^"]*)*"|\$[A-Za-z0-9_]*\$[\s\S]*?\$[A-Za-z0-9_]*\$|[A-Za-z_][A-Za-z0-9_$.]*|[0-9]+(?:\.[0-9]+)?|[(),=<>!]+/g;
+  const identPart = /(?:"[^"]*(?:""[^"]*)*"|`[^`]*`|[A-Za-z_][A-Za-z0-9_$]*)/.source;
+  const regex = new RegExp(
+    `'[^']*(?:''[^']*)*'|\\$[A-Za-z0-9_]*\\$[\\s\\S]*?\\$[A-Za-z0-9_]*\\$|${identPart}(?:\\s*\\.\\s*${identPart})*|[0-9]+(?:\\.[0-9]+)?|[(),=<>!]+`,
+    'g'
+  );
   let match;
   while ((match = regex.exec(stmtSql)) !== null) {
     tokens.push(match[0]);
